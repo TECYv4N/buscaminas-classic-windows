@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Buscaminas</title>
+<style>
+html,body{margin:0;height:100%;background:#008080;font-family:Tahoma,Arial,sans-serif;font-size:14px;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center}
+canvas{image-rendering:pixelated;display:block;touch-action:none}
+#bar{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap;justify-content:center}
+button{background:#c0c0c0;border:2px solid;border-color:#fff #808080 #808080 #fff;padding:6px 10px;font:inherit;color:#000}
+button:active,button.on{border-color:#808080 #fff #fff #808080;background:#b0b0b0}
+#best{color:#fff;margin-top:8px;font-size:12px;text-align:center}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="bar">
+  <button data-l="0">Principiante</button><button data-l="1">Intermedio</button><button data-l="2">Experto</button>
+  <button id="fl">🚩 Bandera</button>
+</div>
+<div id="best"></div>
+<script>
+const LEVELS=[[9,9,10],[16,16,40],[30,16,99]], NAMES=['Principiante','Intermedio','Experto'];
+const load=s=>{const i=new Image();i.src=s;return new Promise(r=>i.onload=()=>r(i))};
+let level=+(safe(()=>localStorage.level)||0), flagMode=false;
+function safe(f){try{return f()}catch(e){}}
+let W,H,M,mine,cnt,st,started,over,won,time,flags,timer,opened,face=0,press=null;
+const cv=document.getElementById('c'),g=cv.getContext('2d');g.imageSmoothingEnabled=false;
+let blocks,led,faces,TW,TH;
+
+function newGame(){
+  [W,H,M]=LEVELS[level];
+  mine=new Uint8Array(W*H);cnt=new Uint8Array(W*H);st=new Uint8Array(W*H);
+  started=over=won=false;time=0;flags=0;opened=0;face=0;press=null;clearInterval(timer);
+  TW=W*16+24;TH=55+H*16+12;cv.width=TW;cv.height=TH;fit();draw();
+  document.querySelectorAll('[data-l]').forEach(b=>b.classList.toggle('on',+b.dataset.l===level));
+  showBest();
+}
+function fit(){
+  const aw=innerWidth-8, ah=innerHeight-90;
+  const s=Math.min(4,aw/TW,ah/TH);
+  cv.style.width=TW*s+'px';cv.style.height=TH*s+'px';
+}
+addEventListener('resize',()=>{fit()});
+function showBest(){
+  const b=safe(()=>JSON.parse(localStorage.best||'{}'))||{};
+  document.getElementById('best').textContent=NAMES.map((n,i)=>n+': '+(b[i]?b[i]+' s':'--')).join('  ·  ');
+}
+const nb=i=>{const x=i%W,y=(i/W)|0,r=[];
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;
+    const a=x+dx,b=y+dy;if(a>=0&&b>=0&&a<W&&b<H)r.push(b*W+a)}return r};
+function place(safeI){
+  const ban=new Set([safeI]);let n=0;
+  while(n<M){const i=Math.random()*W*H|0;if(ban.has(i)||mine[i])continue;mine[i]=1;n++}
+  for(let i=0;i<W*H;i++)cnt[i]=nb(i).filter(j=>mine[j]).length;
+}
+function start(i){started=true;place(i);timer=setInterval(()=>{if(time<999){time++;draw()}},1000)}
+function open(i){
+  const q=[i];
+  while(q.length){const c=q.pop();if(st[c]===3||st[c]===1)continue;
+    st[c]=3;opened++;if(!mine[c]&&cnt[c]===0)nb(c).forEach(j=>{if(st[j]!==3)q.push(j)})}
+}
+function lose(i){
+  over=true;clearInterval(timer);face=2;
+  for(let k=0;k<W*H;k++){
+    if(k===i)st[k]=10; // exploded
+    else if(mine[k]&&st[k]!==1)st[k]=11; // mine shown
+    else if(!mine[k]&&st[k]===1)st[k]=12; // wrong flag
+  }
+}
+function tap(i){
+  if(over||won)return;
+  if(st[i]===3){chord(i);return}
+  if(st[i]===1)return;
+  if(!started)start(i);
+  if(mine[i]){lose(i);return}
+  open(i);check();
+}
+function chord(i){
+  if(!cnt[i])return;
+  const n=nb(i);if(n.filter(j=>st[j]===1).length!==cnt[i])return;
+  for(const j of n){if(st[j]===1||st[j]===3)continue;
+    if(mine[j]){lose(j);return}open(j)}
+  check();
+}
+function check(){
+  if(opened===W*H-M){won=true;over=true;clearInterval(timer);face=1;flags=M;
+    for(let k=0;k<W*H;k++)if(mine[k])st[k]=1;
+    const b=safe(()=>JSON.parse(localStorage.best||'{}'))||{};
+    if(!b[level]||time<b[level]){b[level]=time;safe(()=>localStorage.best=JSON.stringify(b));showBest()}}
+}
+function flag(i){
+  if(over||won||st[i]===3)return;
+  if(st[i]===0){st[i]=1;flags++}else if(st[i]===1){st[i]=2;flags--}else st[i]=0;
+  safe(()=>navigator.vibrate&&navigator.vibrate(25));
+}
+// ---- drawing
+function bevel(x,y,w,h,t,raised){
+  const a=raised?'#fff':'#808080',b=raised?'#808080':'#fff';
+  for(let k=0;k<t;k++){
+    g.fillStyle=a;g.fillRect(x+k,y+k,w-2*k,1);g.fillRect(x+k,y+k,1,h-2*k);
+    g.fillStyle=b;g.fillRect(x+k,y+h-1-k,w-2*k,1);g.fillRect(x+w-1-k,y+k,1,h-2*k);
+  }
+}
+function number(x,y,v){
+  g.fillStyle='#808080';g.fillRect(x,y,41,25);g.fillStyle='#fff';g.fillRect(x+40,y,1,25);g.fillRect(x,y+24,41,1);
+  const neg=v<0;v=Math.min(Math.abs(v),neg?99:999);
+  const s=(neg?'-':'')+String(v).padStart(3-(neg?1:0),'0');
+  for(let k=0;k<3;k++){const ch=s[k];const f=ch==='-'?0:11-(+ch);
+    g.drawImage(led,0,f*23,13,23,x+1+k*13,y+1,13,23)}
+}
+function sprite(i){
+  const s=st[i];
+  if(s===3)return cnt[i]?15-cnt[i]:15;
+  if(s===10)return 3; if(s===11)return 5; if(s===12)return 4;
+  if(s===1)return 1; if(s===2)return press===i?6:2;
+  return press===i?15:0;
+}
+function draw(){
+  g.fillStyle='#c0c0c0';g.fillRect(0,0,TW,TH);
+  bevel(0,0,TW,TH,3,true);
+  bevel(9,9,TW-18,37,2,false);
+  number(15,15,M-flags);number(TW-15-41,15,time);
+  g.drawImage(faces,0,24*(press===-1?4:(press!=null&&!over?3:face)),24,24,(TW-24)>>1,15,24,24);
+  bevel(9,52,W*16+6,H*16+6,3,false);
+  for(let i=0;i<W*H;i++)g.drawImage(blocks,0,sprite(i)*16,16,16,12+(i%W)*16,55+((i/W)|0)*16,16,16);
+}
+// ---- input
+function pos(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*TW/r.width,(e.clientY-r.top)*TH/r.height]}
+function cellAt(x,y){const cx=Math.floor((x-12)/16),cy=Math.floor((y-55)/16);
+  return cx>=0&&cy>=0&&cx<W&&cy<H?cy*W+cx:null}
+function onFace(x,y){return x>=(TW-24)/2&&x<(TW+24)/2&&y>=15&&y<39}
+let lp=null,lpFired=false;
+cv.addEventListener('pointerdown',e=>{
+  e.preventDefault();cv.setPointerCapture(e.pointerId);
+  const[x,y]=pos(e);lpFired=false;
+  if(onFace(x,y)){press=-1;draw();return}
+  if(e.button===2){const c=cellAt(x,y);if(c!=null){flag(c);draw()}return}
+  const c=cellAt(x,y);if(c==null||over)return;
+  press=c;draw();
+  lp=setTimeout(()=>{lpFired=true;press=null;flag(c);draw()},380);
+});
+cv.addEventListener('pointermove',e=>{
+  if(press==null||press===-1)return;
+  const c=cellAt(...pos(e));if(c!==press){press=c;draw()}
+});
+cv.addEventListener('pointerup',e=>{
+  clearTimeout(lp);const p=press;press=null;
+  const[x,y]=pos(e);
+  if(p===-1){if(onFace(x,y))newGame();else draw();return}
+  if(p!=null&&!lpFired){const c=cellAt(x,y);if(c===p){flagMode&&st[c]!==3?flag(c):tap(c)}}
+  draw();
+});
+cv.addEventListener('pointercancel',()=>{clearTimeout(lp);press=null;draw()});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+document.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{level=+b.dataset.l;safe(()=>localStorage.level=level);newGame()});
+document.getElementById('fl').onclick=function(){flagMode=!flagMode;this.classList.toggle('on',flagMode)};
+Promise.all([load('blocks.png'),load('led.png'),load('faces.png')]).then(([a,b,c])=>{blocks=a;led=b;faces=c;newGame()});
+</script></body></html>
